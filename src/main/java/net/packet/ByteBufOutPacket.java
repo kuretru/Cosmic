@@ -8,6 +8,9 @@ import net.jcip.annotations.NotThreadSafe;
 import net.opcodes.SendOpcode;
 
 import java.awt.*;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CodingErrorAction;
 
 @NotThreadSafe
 public class ByteBufOutPacket implements OutPacket {
@@ -79,6 +82,18 @@ public class ByteBufOutPacket implements OutPacket {
     @Override
     public void writeFixedString(String value) {
         writeBytes(value.getBytes(CharsetConstants.CHARSET));
+    }
+
+    @Override
+    public void writeFixedString(String value, int numberOfBytes) {
+        ByteBuffer field = ByteBuffer.allocate(numberOfBytes);
+        var encoder = CharsetConstants.CHARSET.newEncoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE);
+        if (encoder.encode(CharBuffer.wrap(value), field, true).isUnderflow()) {
+            encoder.flush(field);
+        }
+        writeBytes(field.array());
     }
 
     @Override

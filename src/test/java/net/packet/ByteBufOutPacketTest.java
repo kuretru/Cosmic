@@ -1,5 +1,6 @@
 package net.packet;
 
+import constants.string.CharsetConstants;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import net.opcodes.SendOpcode;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import java.awt.*;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -173,6 +175,70 @@ class ByteBufOutPacketTest {
         String readString = new String(stringBytes, StandardCharsets.US_ASCII);
 
         assertEquals(writtenString, readString);
+    }
+
+    @Test
+    void fixedChineseNameShouldNotShiftFollowingFields() {
+        outPacket.writeFixedString("中文", 13);
+        outPacket.writeByte(1); // Gender follows the fixed character name field.
+
+        ByteBuf wrapped = wrapExplicitlyWrittenBytes(outPacket);
+        byte[] name = new byte[13];
+        wrapped.readBytes(name);
+        assertArrayEquals(Arrays.copyOf("中文".getBytes(CharsetConstants.CHARSET), 13), name);
+        assertEquals(1, wrapped.readUnsignedByte());
+        assertEquals(0, wrapped.readableBytes());
+    }
+
+    @Test
+    void fixedStringShouldNotSplitEncodedCharacters() {
+        byte[] firstCharacter = "中".getBytes(CharsetConstants.CHARSET);
+        int fieldLength = "中文".getBytes(CharsetConstants.CHARSET).length - 1;
+        outPacket.writeFixedString("中文", fieldLength);
+        outPacket.writeByte(42);
+
+        ByteBuf wrapped = wrapExplicitlyWrittenBytes(outPacket);
+        byte[] field = new byte[fieldLength];
+        wrapped.readBytes(field);
+        assertArrayEquals(Arrays.copyOf(firstCharacter, fieldLength), field);
+        assertEquals(42, wrapped.readUnsignedByte());
+        assertEquals(0, wrapped.readableBytes());
+    }
+
+    @Test
+    void fixedStringShouldPreserveAsciiPadding() {
+        outPacket.writeFixedString("Maple", 8);
+        ByteBuf wrapped = wrapExplicitlyWrittenBytes(outPacket);
+        byte[] field = new byte[8];
+        wrapped.readBytes(field);
+        assertArrayEquals(new byte[]{'M', 'a', 'p', 'l', 'e', 0, 0, 0}, field);
+    }
+
+    @Test
+    void fixedStringShouldHandleEmptyAndExactSizeFields() {
+        outPacket.writeFixedString("", 3);
+        outPacket.writeFixedString("Maple", 5);
+        outPacket.writeFixedString("ignored", 0);
+
+        ByteBuf wrapped = wrapExplicitlyWrittenBytes(outPacket);
+        byte[] fields = new byte[8];
+        wrapped.readBytes(fields);
+        assertArrayEquals(new byte[]{0, 0, 0, 'M', 'a', 'p', 'l', 'e'}, fields);
+        assertEquals(0, wrapped.readableBytes());
+    }
+
+    @Test
+    void fixedStringShouldPadWhenFirstCharacterDoesNotFit() {
+        int byteLength = "中".getBytes(CharsetConstants.CHARSET).length - 1;
+        outPacket.writeFixedString("中", byteLength);
+        outPacket.writeByte(42);
+
+        ByteBuf wrapped = wrapExplicitlyWrittenBytes(outPacket);
+        byte[] field = new byte[byteLength];
+        wrapped.readBytes(field);
+        assertArrayEquals(new byte[byteLength], field);
+        assertEquals(42, wrapped.readUnsignedByte());
+        assertEquals(0, wrapped.readableBytes());
     }
 
     @Test
