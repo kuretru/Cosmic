@@ -299,4 +299,7 @@ public class ServerConfig {
 
     //Custom NPC overrides. List of NPC IDs.
     public Map<String, String> NPCS_SCRIPTABLE = new HashMap<>();
+
+    // 自定义配置（新增配置项统一放在此处）
+    public boolean USE_ACCOUNT_SHARED_MONSTER_BOOK;
 }

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="monsterbook-account" author="cosmic">
+        <sql>
+            CREATE TABLE monsterbook_account (
+                accountid INT NOT NULL,
+                cardid INT NOT NULL,
+                level INT NOT NULL DEFAULT 1,
+                PRIMARY KEY (accountid, cardid),
+                FOREIGN KEY (accountid) REFERENCES accounts (id) ON UPDATE CASCADE ON DELETE CASCADE
+            );
+            INSERT INTO monsterbook_account (accountid, cardid, level)
+            SELECT c.accountid, m.cardid, LEAST(5, GREATEST(1, MAX(m.level)))
+            FROM monsterbook m
+            JOIN characters c ON c.id = m.charid
+            GROUP BY c.accountid, m.cardid;
+        </sql>
+    </changeSet>
+</databaseChangeLog>

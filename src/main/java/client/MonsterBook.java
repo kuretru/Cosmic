@@ -21,6 +21,7 @@
 */
 package client;
 
+import config.YamlConfig;
 import tools.DatabaseConnection;
 import tools.PacketCreator;
 
@@ -41,13 +42,19 @@ public final class MonsterBook {
     private int specialCard = 0;
     private int normalCard = 0;
     private int bookLevel = 1;
-    private final Map<Integer, Integer> cards = new LinkedHashMap<>();
+    private final Map<Integer, Integer> accountCards = new LinkedHashMap<>();
+    private final Map<Integer, Integer> characterCards = new LinkedHashMap<>();
+    private final Map<Integer, Integer> cards;
     private final Lock lock = new ReentrantLock();
+
+    public MonsterBook() {
+        cards = YamlConfig.config.server.USE_ACCOUNT_SHARED_MONSTER_BOOK ? accountCards : characterCards;
+    }
 
     public Set<Entry<Integer, Integer>> getCardSet() {
         lock.lock();
         try {
-            return new HashSet<>(cards.entrySet());
+            return new HashSet<>(getCards().entrySet());
         } finally {
             lock.unlock();
         }
@@ -56,19 +63,13 @@ public final class MonsterBook {
     public void addCard(final Client c, final int cardid) {
         c.getPlayer().getMap().broadcastMessage(c.getPlayer(), PacketCreator.showForeignCardEffect(c.getPlayer().getId()), false);
 
-        Integer qty;
+        int qty;
         lock.lock();
         try {
-            qty = cards.get(cardid);
-
-            if (qty != null) {
-                if (qty < 5) {
-                    cards.put(cardid, qty + 1);
-                }
-            } else {
-                cards.put(cardid, 1);
-                qty = 0;
-
+            qty = cards.getOrDefault(cardid, 0);
+            characterCards.compute(cardid, (id, count) -> count == null ? 1 : Math.min(5, count + 1));
+            accountCards.compute(cardid, (id, count) -> count == null ? 1 : Math.min(5, count + 1));
+            if (qty == 0) {
                 if (cardid / 1000 >= 2388) {
                     specialCard++;
                 } else {
@@ -120,7 +121,7 @@ public final class MonsterBook {
     public Map<Integer, Integer> getCards() {
         lock.lock();
         try {
-            return Collections.unmodifiableMap(cards);
+            return Collections.unmodifiableMap(new LinkedHashMap<>(cards));
         } finally {
             lock.unlock();
         }
@@ -153,54 +154,82 @@ public final class MonsterBook {
         }
     }
 
-    public void loadCards(final int charid) throws SQLException {
+    public void loadCards(int accountid, int charid) throws SQLException {
         lock.lock();
-        try (Connection con = DatabaseConnection.getConnection();
-             PreparedStatement ps = con.prepareStatement("SELECT cardid, level FROM monsterbook WHERE charid = ? ORDER BY cardid ASC")) {
-            ps.setInt(1, charid);
-
-            try (ResultSet rs = ps.executeQuery()) {
-                int cardid;
-                int level;
-                while (rs.next()) {
-                    cardid = rs.getInt("cardid");
-                    level = rs.getInt("level");
-                    if (cardid / 1000 >= 2388) {
-                        specialCard++;
-                    } else {
-                        normalCard++;
-                    }
-                    cards.put(cardid, level);
+        try (Connection con = DatabaseConnection.getConnection()) {
+            Map<Integer, Integer> personal = readCards(con,
+                    "SELECT cardid, level FROM monsterbook WHERE charid = ? ORDER BY cardid ASC", charid);
+            Map<Integer, Integer> shared = readCards(con,
+                    "SELECT cardid, level FROM monsterbook_account WHERE accountid = ? ORDER BY cardid ASC", accountid);
+            characterCards.clear();
+            characterCards.putAll(personal);
+            accountCards.clear();
+            accountCards.putAll(shared);
+            normalCard = 0;
+            specialCard = 0;
+            for (int cardid : cards.keySet()) {
+                if (cardid / 1000 >= 2388) {
+                    specialCard++;
+                } else {
+                    normalCard++;
                 }
             }
+            calculateLevel();
         } finally {
             lock.unlock();
         }
-
-        calculateLevel();
     }
 
-    public void saveCards(Connection con, int chrId) throws SQLException {
-        final String query = """
+    private static Map<Integer, Integer> readCards(Connection con, String query, int ownerId) throws SQLException {
+        Map<Integer, Integer> result = new LinkedHashMap<>();
+        try (PreparedStatement ps = con.prepareStatement(query)) {
+            ps.setInt(1, ownerId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    result.put(rs.getInt("cardid"), Math.clamp(rs.getInt("level"), 1, 5));
+                }
+            }
+        }
+        return result;
+    }
+
+    public void saveCards(Connection con, int accountId, int chrId) throws SQLException {
+        Map<Integer, Integer> personal;
+        Map<Integer, Integer> shared;
+        lock.lock();
+        try {
+            personal = new LinkedHashMap<>(characterCards);
+            shared = new LinkedHashMap<>(accountCards);
+        } finally {
+            lock.unlock();
+        }
+        try (PreparedStatement personalStatement = con.prepareStatement("""
                 INSERT INTO monsterbook (charid, cardid, level)
                 VALUES (?, ?, ?)
-                ON DUPLICATE KEY UPDATE level = ?;
-                """;
-        try (final PreparedStatement ps = con.prepareStatement(query)) {
-            for (Map.Entry<Integer, Integer> cardAndLevel : cards.entrySet()) {
-                final int card = cardAndLevel.getKey();
-                final int level = cardAndLevel.getValue();
-                // insert
-                ps.setInt(1, chrId);
-                ps.setInt(2, card);
-                ps.setInt(3, level);
-
-                // update
-                ps.setInt(4, level);
-
-                ps.addBatch();
+                ON DUPLICATE KEY UPDATE level = GREATEST(level, ?)
+                """);
+             PreparedStatement accountStatement = con.prepareStatement("""
+                INSERT INTO monsterbook_account (accountid, cardid, level)
+                VALUES (?, ?, ?)
+                ON DUPLICATE KEY UPDATE level = GREATEST(level, ?)
+                """)) {
+            for (Map.Entry<Integer, Integer> entry : personal.entrySet()) {
+                personalStatement.setInt(1, chrId);
+                personalStatement.setInt(2, entry.getKey());
+                personalStatement.setInt(3, entry.getValue());
+                personalStatement.setInt(4, entry.getValue());
+                personalStatement.addBatch();
             }
-            ps.executeBatch();
+            personalStatement.executeBatch();
+
+            for (Map.Entry<Integer, Integer> entry : shared.entrySet()) {
+                accountStatement.setInt(1, accountId);
+                accountStatement.setInt(2, entry.getKey());
+                accountStatement.setInt(3, entry.getValue());
+                accountStatement.setInt(4, entry.getValue());
+                accountStatement.addBatch();
+            }
+            accountStatement.executeBatch();
         }
     }
 

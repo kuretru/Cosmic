@@ -6915,7 +6915,7 @@ public class Character extends AbstractCharacterObject {
                     ret.familyId = rs.getInt("familyId");
                     ret.bookCover = rs.getInt("monsterbookcover");
                     ret.monsterbook = new MonsterBook();
-                    ret.monsterbook.loadCards(charid);
+                    ret.monsterbook.loadCards(ret.accountid, charid);
                     ret.vanquisherStage = rs.getInt("vanquisherStage");
                     ret.ariantPoints = rs.getInt("ariantPoints");
                     ret.dojoPoints = rs.getInt("dojoPoints");
@@ -8348,7 +8348,7 @@ public class Character extends AbstractCharacterObject {
                         ps.setInt(i + 31, getSlots(i));
                     }
 
-                    monsterbook.saveCards(con, id);
+                    monsterbook.saveCards(con, accountid, id);
 
                     ps.setInt(36, bookCover);
                     ps.setInt(37, vanquisherStage);
